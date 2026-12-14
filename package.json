@@ -1,0 +1,17 @@
+{
+  "name": "safe-whatsapp-title-rotator",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "safe-rotator.mjs",
+  "scripts": {
+    "start": "node safe-rotator.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "latest",
+    "@hapi/boom": "^10.0.1",
+    "pino": "^8.19.0"
+  }
+}
