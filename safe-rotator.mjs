@@ -1,10 +1,10 @@
-// ╔══════════════════════════════════════════════════════════╗
+// ╔══════════════════════════════════════════════════╗
 // ║  SAFE WHATSAPP TITLE ROTATOR (single account, single gc)  ║
 // ║  - hard floor 30s between title changes                   ║
 // ║  - bot must be admin in the target group                   ║
 // ║  - auto-stop on rate-limit / retry-after / ban signals     ║
 // ║  - owner-only DM controls, no flood, no account rotation   ║
-// ╚══════════════════════════════════════════════════════════╝
+// ╚═══════════════════════════════════════════════════════╝
 //
 // Env:
 //   DATA_DIR=/var/data            persistent auth dir (Render disk)
@@ -37,6 +37,7 @@ const INTERVAL_MS = Math.max(HARD_FLOOR_MS, parseInt(process.env.ROTATE_INTERVAL
 
 const OWNERS = (process.env.OWNER_NUMBERS || '')
   .split(/[,\s]+/).map(s => s.replace(/\D/g, '')).filter(s => s.length >= 8);
+const PAIRING_NUMBER = (process.env.PAIRING_NUMBER || '').replace(/\D/g, '');
 
 let targetGroup = (process.env.TARGET_GROUP_JID || '').trim() || null;
 let names = (process.env.ROTATION_NAMES || '')
@@ -50,6 +51,8 @@ let rotateTimer = null;
 let nameIndex = 0;
 let reconnectAttempts = 0;
 let lastStopReason = null;
+let pairingCode = null;
+let pairingRequested = false;
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -63,18 +66,24 @@ const isRateLimitError = (e) => {
     .some(k => s.includes(k));
 };
 
-// ── keep-alive / health server ────────────────────────────────
+// ── keep-alive / health server ───────────────────
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+  if (req.url === '/pair') {
+    return res.end(pairingCode
+      ? `PAIRING CODE: ${pairingCode}\n\nWhatsApp → Linked Devices → Link with phone number → enter this code.\n`
+      : `No pairing code yet. Set PAIRING_NUMBER env and wait for a fresh session.\n`);
+  }
   res.end(
     `SAFE ROTATOR ALIVE | uptime ${uptimeSec()}s | ` +
-    `rotation ${rotating ? 'ON' : 'OFF'} | target ${targetGroup || 'unset'}\n`
+    `rotation ${rotating ? 'ON' : 'OFF'} | target ${targetGroup || 'unset'}\n` +
+    `pairing: ${pairingCode || 'none'} (see /pair)\n`
   );
 });
 server.on('error', e => console.error('[HTTP]', e.message));
 server.listen(PORT, () => console.log(`[HTTP] keep-alive on :${PORT}`));
 
-// ── persistence for owner-set group/names/delay ──────────────
+// ── persistence for owner-set group/names/delay ────────────
 const STATE_FILE = path.join(DATA_DIR, 'state.json');
 function loadState() {
   try {
@@ -96,7 +105,7 @@ function saveState() {
 loadState();
 const intervalMs = () => globalThis._interval || INTERVAL_MS;
 
-// ── helpers ──────────────────────────────────────────────────
+// ── helpers ───────────────────────────────────────
 async function send(jid, text) {
   if (!sock || !connected) return false;
   try { await sock.sendMessage(jid, { text }); return true; }
@@ -241,7 +250,7 @@ async function handleCommand(jid, body, sender) {
   }
 }
 
-// ── WhatsApp connection ──────────────────────────────────────
+// ── WhatsApp connection ───────────────────────────────────────────────────────────────────────────
 async function connect() {
   try {
     const { state, saveCreds } = await useMultiFileAuthState(DATA_DIR);
@@ -264,6 +273,21 @@ async function connect() {
 
     sock.ev.on('connection.update', async (u) => {
       const { connection, lastDisconnect } = u;
+
+      if (PAIRING_NUMBER && !pairingRequested && !sock.user?.id) {
+        pairingRequested = true;
+        await delay(2000);
+        try {
+          pairingCode = await sock.requestPairingCode(PAIRING_NUMBER);
+          console.log(`[WA] PAIRING CODE: ${pairingCode} (${PAIRING_NUMBER})`);
+          if (OWNERS[0]) await send(OWNERS[0] + '@s.whatsapp.net',
+            `🔑 PAIRING CODE: ${pairingCode}\n📱 ${PAIRING_NUMBER}\n\nWhatsApp → Linked Devices → Link with phone number.`);
+        } catch (e) {
+          console.error('[PAIR] code error:', e.message);
+          pairingRequested = false;
+        }
+      }
+
       if (connection === 'open') {
         connected = true;
         reconnectAttempts = 0;
@@ -308,9 +332,9 @@ async function connect() {
   }
 }
 
-console.log('╔══════════════════════════════════════════╗');
+console.log('╔═════════════════════════════════════════════════════════╗');
 console.log('   SAFE WHATSAPP TITLE ROTATOR  (30s floor)');
-console.log('╚══════════════════════════════════════════╝');
+console.log('╚═══════════════════════════════════════════════╝');
 console.log(`[CFG] interval ${intervalMs()/1000}s | owners ${OWNERS.length} | target ${targetGroup || 'unset'}`);
 console.log(`[CFG] titles ${names.length}`);
 connect();
